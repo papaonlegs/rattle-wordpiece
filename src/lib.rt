@@ -1,0 +1,516 @@
+//! Text into the word pieces of a BERT "uncased" vocabulary.
+//!
+//! `Vocabulary::from_text` reads the lines of a `vocab.txt`. `encode` gives
+//! the numbers that a model of that family is fed: `[CLS]`, the pieces of the
+//! text, `[SEP]`. The steps and their order are those of the reference
+//! tokenizer: characters left out, white space, CJK characters as words,
+//! canonical decomposition without marks, lower case, punctuation as words,
+//! and the longest pieces from the left. Nothing here does any IO.
+
+#![targets("x86_64-linux")]
+#![total(derives)]
+
+mod tables;
+mod text;
+
+use std::string::String;
+use std::vec::Vec;
+
+pub use tables::UNICODE;
+use tables::ORDER;
+use text::Place;
+
+/// A word of more characters than this is `[UNK]`.
+pub const MAX_WORD: usize = 100;
+
+/// A vocabulary holds at most this many lines.
+pub const MAX_LINES: usize = 1 << 24;
+
+/// A piece is looked for in at most this many places of the table. The table is
+/// at most half full, so real vocabularies stay far below it; only lines chosen to fall
+/// on one place get there, and each of them would make every later one slower.
+const MAX_STEPS: usize = 256;
+
+/// Why a text is no vocabulary.
+#[derive(Drop, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Damage {
+    /// No line at all.
+    Empty,
+    /// A line with nothing on it, which would shift every number after it.
+    EmptyLine,
+    /// The same piece on two lines.
+    Twice,
+    /// `[UNK]`, `[CLS]` or `[SEP]` is not there.
+    NoMark,
+    /// More than `MAX_LINES` lines, or more than 2 GB. Also more lines on one
+    /// place of the hash table than it takes, which no real vocabulary has.
+    TooLarge,
+}
+
+/// The pieces of a vocabulary, each with the number of its line, from 0.
+///
+/// One block of bytes with all pieces, where each ends, and a hash table of
+/// line numbers. Reading 30,000 lines takes about a millisecond.
+#[derive(Drop)]
+pub struct Vocabulary {
+    bytes: Vec<u8>,
+    /// Where each piece ends in `bytes`. It starts where the one before ends.
+    ends: Vec<u32>,
+    /// A line number plus 1, or 0 for a free place. The length is a power of two.
+    places: Vec<u32>,
+    /// The longest piece, in bytes.
+    longest: usize,
+    unknown: u32,
+    start: u32,
+    end: u32,
+}
+
+/// FNV-1a over `##`, if `continuing`, and then `part`.
+#[total]
+fn hash(continuing: bool, part: &[u8]) -> u64 {
+    let mut state: u64 = 0xcbf2_9ce4_8422_2325;
+    if continuing {
+        state = (state ^ 0x23).wrapping_mul(0x0000_0100_0000_01B3);
+        state = (state ^ 0x23).wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    for byte in part.iter() {
+        state = (state ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01B3);
+    }
+    state ^ (state >> 29)
+}
+
+/// Whether `entry` is `##`, if `continuing`, and then `part`.
+#[total]
+fn same(entry: &[u8], continuing: bool, part: &[u8]) -> bool {
+    if !continuing {
+        return entry == part;
+    }
+    match entry.split_first_chunk::<2>() {
+        Some((front, rest)) => *front == [0x23u8, 0x23u8] && rest == part,
+        None => false,
+    }
+}
+
+impl Vocabulary {
+    /// Reads the text of a `vocab.txt`: a piece on each line, numbered from 0.
+    /// White space at the end of a line doesn't count, as in the reference
+    /// tokenizer: a carriage return, but also a blank, a tab or U+3000.
+    #[total]
+    pub fn from_text(text: &str) -> Result<Vocabulary, Damage> {
+        let given = text.as_bytes();
+        if given.len() >= (1usize << 31) {
+            return Err(Damage::TooLarge);
+        }
+        let mut bytes: Vec<u8> = Vec::with_capacity(given.len());
+        let mut ends: Vec<u32> = Vec::new();
+        let mut longest: usize = 0;
+        let mut from: usize = 0;
+        for at in 0..given.len().saturating_add(1) {
+            // The end of the text ends a last line that has no line feed.
+            let ends_here = match given.get(at) {
+                Some(byte) => *byte == 0x0A,
+                None => from < given.len(),
+            };
+            if !ends_here {
+                continue;
+            }
+            let line = match text.get(from..at) {
+                Some(line) => line.trim_end().as_bytes(),
+                None => &[],
+            };
+            from = at.saturating_add(1);
+            if line.is_empty() {
+                return Err(Damage::EmptyLine);
+            }
+            if ends.len() >= MAX_LINES {
+                return Err(Damage::TooLarge);
+            }
+            bytes.extend_from_slice(line);
+            longest = longest.max(line.len());
+            match u32::try_from(bytes.len()) {
+                Ok(end) => ends.push(end),
+                Err(_) => return Err(Damage::TooLarge),
+            }
+        }
+        if ends.is_empty() {
+            return Err(Damage::Empty);
+        }
+        let size = match ends.len().saturating_mul(2).checked_next_power_of_two() {
+            Some(size) => size.max(16),
+            None => return Err(Damage::TooLarge),
+        };
+        let mut places: Vec<u32> = Vec::new();
+        places.resize(size, 0u32);
+        let mut made = Vocabulary { bytes, ends, places, longest, unknown: 0, start: 0, end: 0 };
+        for line in 0..made.ends.len() {
+            if let Err(damage) = made.put(line) {
+                return Err(damage);
+            }
+        }
+        match (made.find(false, b"[UNK]"), made.find(false, b"[CLS]"), made.find(false, b"[SEP]")) {
+            (Some(unknown), Some(start), Some(end)) => {
+                made.unknown = unknown;
+                made.start = start;
+                made.end = end;
+                Ok(made)
+            }
+            _ => Err(Damage::NoMark),
+        }
+    }
+
+    /// The bytes of the piece on line `line`. Nothing for a line that isn't there.
+    #[total]
+    fn entry(&self, line: usize) -> &[u8] {
+        let from: usize = match line.checked_sub(1) {
+            Some(before) => match self.ends.get(before) {
+                Some(end) => *end as usize,
+                None => return &[],
+            },
+            None => 0,
+        };
+        match self.ends.get(line) {
+            Some(end) => match self.bytes.get(from..*end as usize) {
+                Some(found) => found,
+                None => &[],
+            },
+            None => &[],
+        }
+    }
+
+    /// Gives line `line` its place in the table, if its piece isn't there already
+    /// and a place is free within `MAX_STEPS`.
+    #[total]
+    fn put(&mut self, line: usize) -> Result<(), Damage> {
+        let size = self.places.len();
+        let mask = size.wrapping_sub(1);
+        let first = hash(false, self.entry(line)) as usize;
+        let Ok(number) = u32::try_from(line.saturating_add(1)) else {
+            return Err(Damage::TooLarge);
+        };
+        for step in 0..size.min(MAX_STEPS) {
+            let at = first.wrapping_add(step) & mask;
+            let held = match self.places.get(at) {
+                Some(held) => *held,
+                None => return Err(Damage::TooLarge),
+            };
+            if held == 0 {
+                if let Some(place) = self.places.get_mut(at) {
+                    *place = number;
+                }
+                return Ok(());
+            }
+            if self.entry((held as usize).wrapping_sub(1)) == self.entry(line) {
+                return Err(Damage::Twice);
+            }
+        }
+        Err(Damage::TooLarge)
+    }
+
+    /// The number of the piece `part`, or of `##` and `part` if `continuing`.
+    #[total]
+    fn find(&self, continuing: bool, part: &[u8]) -> Option<u32> {
+        let size = self.places.len();
+        let mask = size.wrapping_sub(1);
+        let first = hash(continuing, part) as usize;
+        // `put` left no piece further from its first place than this.
+        for step in 0..size.min(MAX_STEPS) {
+            let held = match self.places.get(first.wrapping_add(step) & mask) {
+                Some(held) => *held,
+                None => return None,
+            };
+            if held == 0 {
+                return None;
+            }
+            let line = held.wrapping_sub(1);
+            if same(self.entry(line as usize), continuing, part) {
+                // Always so. Asked here, so that a number that comes out is a line's.
+                return if (line as usize) < self.ends.len() { Some(line) } else { None };
+            }
+        }
+        None
+    }
+
+    /// How many pieces there are. Every number that comes out is below this.
+    #[total]
+    pub fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    /// The number of a piece, written as in the file, with its `##` if it has one.
+    #[total]
+    pub fn number(&self, piece: &str) -> Option<u32> {
+        self.find(false, piece.as_bytes())
+    }
+
+    /// The piece with that number, as in the file.
+    #[total]
+    pub fn piece(&self, number: u32) -> Option<&str> {
+        if (number as usize) >= self.ends.len() {
+            return None;
+        }
+        match std::str::from_utf8(self.entry(number as usize)) {
+            Ok(piece) => Some(piece),
+            Err(_) => None,
+        }
+    }
+
+    /// The numbers of `[UNK]`, `[CLS]` and `[SEP]`.
+    #[total]
+    pub fn marks(&self) -> (u32, u32, u32) {
+        (self.unknown, self.start, self.end)
+    }
+
+    /// What a model is fed: `[CLS]`, the pieces of `text`, `[SEP]`. Never more
+    /// than `most` numbers: pieces are left out at the end to make room for
+    /// `[SEP]`. With `most` 1 it is `[CLS]` alone, and with 0 nothing.
+    #[total]
+    pub fn encode(&self, text: &str, most: usize) -> Vec<u32>
+        ensures { length result ≤ most }
+        ensures inside { specs.AllBelow (length self.now.ends) result }
+    {
+        let mut out: Vec<u32> = Vec::new();
+        if most > 0 {
+            out.push(self.start);
+            if most > 1 {
+                let room = most - 1;
+                self.split(text, room, &mut out);
+                out.truncate(room);
+                out.push(self.end);
+            }
+        }
+        checked(out, self.ends.len())
+    }
+
+    /// The pieces of `text` alone, at most `most`.
+    #[total]
+    pub fn pieces(&self, text: &str, most: usize) -> Vec<u32>
+        ensures { length result ≤ most }
+        ensures inside { specs.AllBelow (length self.now.ends) result }
+    {
+        let mut out: Vec<u32> = Vec::new();
+        self.split(text, most, &mut out);
+        out.truncate(most);
+        checked(out, self.ends.len())
+    }
+
+    /// Adds the pieces of `text` to `out`, and stops reading soon after `out` has
+    /// `most`. What it holds besides `out` is one word and one run of marks, and
+    /// neither grows past `MAX_WORD` + 1 characters.
+    #[total]
+    fn split(&self, text: &str, most: usize, out: &mut Vec<u32>) {
+        let mut word = Word { text: String::new(), chars: 0 };
+        let mut run: Vec<(u32, u8)> = Vec::new();
+        for c in text.chars() {
+            if out.len() >= most {
+                break;
+            }
+            let code = u32::from(c);
+            if code == 0xFFFD || text::is_left_out(code) {
+                // As if it had not been there: marks on both sides of it are one run.
+                continue;
+            }
+            if code < 0x80 {
+                self.settle(&mut run, &mut word, out);
+                if text::is_space(code) {
+                    self.close(&mut word, out);
+                } else if text::is_sign(code) {
+                    self.close(&mut word, out);
+                    word.add(code);
+                    self.close(&mut word, out);
+                } else {
+                    word.add(text::lower(code));
+                }
+                continue;
+            }
+            if text::is_space(code) {
+                self.settle(&mut run, &mut word, out);
+                self.close(&mut word, out);
+                continue;
+            }
+            let alone = text::is_cjk(code);
+            if alone {
+                self.settle(&mut run, &mut word, out);
+                self.close(&mut word, out);
+            }
+            let parts = text::apart(code);
+            if parts[0] == 0 {
+                self.take(code, &mut run, &mut word, out);
+            } else {
+                for part in parts.iter() {
+                    if *part != 0 {
+                        self.take(*part, &mut run, &mut word, out);
+                    }
+                }
+            }
+            if alone {
+                self.settle(&mut run, &mut word, out);
+                self.close(&mut word, out);
+            }
+        }
+        self.settle(&mut run, &mut word, out);
+        self.close(&mut word, out);
+    }
+
+    /// One character of the decomposed text. Marks are dropped; the few other
+    /// characters with a combining class wait in `run` until it ends. None of them
+    /// is a sign or white space (`tools/tables.py` checks that), so all of a run
+    /// goes to the open word. Once that makes the word too long it is `[UNK]`, and
+    /// the rest of the run needn't be kept.
+    #[total]
+    fn take(&self, code: u32, run: &mut Vec<(u32, u8)>, word: &mut Word, out: &mut Vec<u32>) {
+        match text::place(code) {
+            Place::Starter => {
+                self.settle(run, word, out);
+                self.spell(code, word, out);
+            }
+            Place::MarkThatEnds => self.settle(run, word, out),
+            Place::Mark => {}
+            Place::Other(class) => {
+                if word.chars.saturating_add(run.len()) <= MAX_WORD {
+                    run.push((code, class));
+                }
+            }
+        }
+    }
+
+    /// Ends a run: what waited comes out by class, and in the order of the
+    /// text within a class, as canonical ordering has it.
+    #[total]
+    fn settle(&self, run: &mut Vec<(u32, u8)>, word: &mut Word, out: &mut Vec<u32>) {
+        if run.is_empty() {
+            return;
+        }
+        for class in ORDER.iter() {
+            for (code, its) in run.iter() {
+                if *its == *class {
+                    self.spell(*code, word, out);
+                }
+            }
+        }
+        run.clear();
+    }
+
+    /// One character that stays: in lower case, it ends a word, is a word, or
+    /// goes on with one.
+    #[total]
+    fn spell(&self, code: u32, word: &mut Word, out: &mut Vec<u32>) {
+        let code = text::lower(code);
+        if text::is_space(code) {
+            self.close(word, out);
+        } else if text::is_sign(code) {
+            self.close(word, out);
+            word.add(code);
+            self.close(word, out);
+        } else {
+            word.add(code);
+        }
+    }
+
+    /// Ends the word, if one is open, and adds its pieces.
+    #[total]
+    fn close(&self, word: &mut Word, out: &mut Vec<u32>) {
+        if !word.text.is_empty() {
+            self.cut(word.text.as_bytes(), word.chars, out);
+            word.text.clear();
+            word.chars = 0;
+        }
+    }
+
+    /// Adds the pieces of one word: the longest piece that starts it, then the
+    /// longest that goes on from there, and so on. `[UNK]` alone if some part
+    /// has no piece, or if the word has more than `MAX_WORD` characters.
+    #[total]
+    fn cut(&self, word: &[u8], chars: usize, out: &mut Vec<u32>) {
+        let before = out.len();
+        if chars > MAX_WORD {
+            out.push(self.unknown);
+            return;
+        }
+        let length = word.len();
+        let mut start: usize = 0;
+        'pieces: while start < length {
+            // No piece is longer than the longest one.
+            let mut end = length.min(start.saturating_add(self.longest));
+            let mut found: Option<u32> = None;
+            'ends: while end > start {
+                if starts_character(word, end) {
+                    if let Some(part) = word.get(start..end) {
+                        found = self.find(start > 0, part);
+                        if found.is_some() {
+                            break 'ends;
+                        }
+                    }
+                }
+                end -= 1;
+            }
+            match found {
+                Some(number) => {
+                    out.push(number);
+                    // A piece ends after `start`, so this is `end`.
+                    start = end.max(start.saturating_add(1));
+                }
+                None => {
+                    out.truncate(before);
+                    out.push(self.unknown);
+                    return;
+                }
+            }
+        }
+    }
+}
+
+/// Whether a character starts at byte `at` of `word`, or `word` ends there.
+#[total]
+fn starts_character(word: &[u8], at: usize) -> bool {
+    match word.get(at) {
+        Some(byte) => (*byte & 0xC0) != 0x80,
+        None => true,
+    }
+}
+
+/// Whether every number is below `n`.
+#[total]
+fn all_below(numbers: &[u32], n: usize) -> bool
+    ensures { (result ≡ true) ↔ specs.AllBelow n numbers.now }
+{
+    let n = n as u64;
+    numbers.iter().all(|it| (*it as u64) < n)
+}
+
+/// The numbers, if every one of them is below `n`, and none at all if not. The
+/// splitter gives no number that isn't a line of its vocabulary, so this never
+/// takes anything away: it is here so that the contract of `encode` can say
+/// "every number is below `len()`" and have it proved, with no proof about the
+/// splitter's tables.
+#[total]
+fn checked(numbers: Vec<u32>, n: usize) -> Vec<u32>
+    ensures { length result ≤ length numbers }
+    ensures inside { specs.AllBelow n result }
+{
+    if all_below(numbers.as_slice(), n) {
+        numbers
+    } else {
+        Vec::new()
+    }
+}
+
+/// The word that is being read: its first `MAX_WORD` + 1 characters. One with
+/// that many is `[UNK]`, whatever follows.
+#[derive(Drop)]
+struct Word {
+    text: String,
+    chars: usize,
+}
+
+impl Word {
+    #[total]
+    fn add(&mut self, code: u32) {
+        if self.chars > MAX_WORD {
+            return;
+        }
+        if let Some(c) = char::from_u32(code) {
+            self.text.push(c);
+            self.chars = self.chars.saturating_add(1);
+        }
+    }
+}

@@ -1,0 +1,150 @@
+model name	: INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.10GHz
+4
+the model: huggingface.co/TaylorAI/bge-micro-v2 revision 3edf6d7de0faa426b09780416fe61009f26ae589 licence mit
+  tokenizer.json: 711661 bytes, sha256 cb374d6bc042c22455946f4e09a89d29882a199fdaf8fb25be00dc8b8857a448
+  its vocabulary as a vocab.txt: 30522 lines, 231508 bytes, sha256 07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3
+  vocab.txt of sentence-transformers/all-MiniLM-L6-v2: sha256 07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3 (the same)
+  vocab.txt of BAAI/bge-small-en-v1.5: sha256 07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3 (the same)
+reference: tokenizers 1.0.1, set up by the model's own tokenizer.json; this Python knows Unicode 15.0.0
+  a Tokenizer can: add_special_tokens add_tokens compile decoder from_file from_pretrained from_str model normalizer padding piece_normalizer post_processor pre_tokenizer save to_str truncation
+  tokenizer.json: normalizer {"type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": true, "strip_accents": null, "lowercase": true}; pre_tokenizer {"type": "BertPreTokenizer"}; post_processor {"type": "TemplateProcessing", "single": [{"SpecialToken": {"id": "[CLS]", "type_id": 0}}, {"Sequence": {"id": "A", "type_id": 0}}, {"SpecialToken": {"id": "[SEP]", "type_id": 0}}], "pair": [{"SpecialToken": {"id": "[CLS]", "type_id": 0}}, {"Sequence": {"id": "A", "type_id": 0}}, {"SpecialToken": {"id": "[SEP]", "type_id": 0}}, {"Sequence": {"id": "B", "type_id": 1}}, {"SpecialToken": {"id": "[SEP; model {"type": "WordPiece", "unk_token": "[UNK]", "continuing_subword_prefix": "##", "max_input_chars_per_word": 100}; added_tokens [["[PAD]", 0], ["[UNK]", 100], ["[CLS]", 101], ["[SEP]", 102], ["[MASK]", 103]]
+  it cuts at {"direction": "Right", "max_length": 512, "strategy": "LongestFirst", "stride": 0} and pads yes; both are turned off for the comparison
+== reading the published vocabulary, three ways
+flat   30522 lines: read in 1342 us, every piece looked up in 934 us (best of 5, sum 2328904905)
+   VmHWM:	    1816 kB
+tree   30522 lines: read in 7393 us, every piece looked up in 5953 us (best of 5, sum 2328904905)
+   VmHWM:	    3148 kB
+sorted 30522 lines: read in 4001 us, every piece looked up in 6743 us (best of 5, sum 2328904905)
+   VmHWM:	    2480 kB
+texts: 2224128 of one code point (alone, and between a and b), 30000 made up, 2774798 characters in those
+the vocabulary of every character has 2195507 lines
+== vocabulary: published
+  ours: vocabulary of 30522 read in 1724 us; 2224128 texts gave 6708225 numbers in 638567 us, writing them out included
+  one code point: 2224128 texts, 1033 differ; the reference gave 6708735 numbers
+    category Mn, alone: 420 code points, U+07FD to U+1E94A; U+07FD gives [101, 102], the reference [101, 100, 102]
+    category Mn, inside: 420 code points, U+07FD to U+1E94A; U+07FD gives [101, 11113, 102], the reference [101, 100, 102]
+    category Cf, alone: 20 code points, U+0890 to U+1343F; U+0890 gives [101, 102], the reference [101, 100, 102]
+    category Cf, inside: 20 code points, U+0890 to U+1343F; U+0890 gives [101, 11113, 102], the reference [101, 100, 102]
+    category Cn, alone: 75 code points, U+0897 to U+1E6F5; U+0897 gives [101, 102], the reference [101, 100, 102]
+    category Cn, inside: 76 code points, U+0897 to U+1E6F5; U+0897 gives [101, 11113, 102], the reference [101, 100, 102]
+    category Mc, alone: 1 code points, U+1734 to U+1734; U+1734 gives [101, 100, 102], the reference [101, 102]
+    category Mc, inside: 1 code points, U+1734 to U+1734; U+1734 gives [101, 100, 102], the reference [101, 11113, 102]
+  ours: vocabulary of 30522 read in 1731 us; 30000 texts gave 433989 numbers in 197442 us, writing them out included
+  made up: 30000 texts, 100 differ; the reference gave 434022 numbers
+    100 of them hold a code point that differs by itself; 0 don't
+    explained \ub3ed\ubdd2\ub2b2\ub5fd\t\U000e0041st\U00016fe4\u2054\U0001d1fe\u0350\U0001d139 \u13ba\u0cfe\u0f2d\u1e66\u0afe\r\ndie\u0325\u0316\u1ab0\u0329\u034f\u0351\u0351\u030c\u036e\u031a\u0346\u030f\u034d\u1ab0\u094d\u033f\u035d\U00016ff0\u033b\ufe20\u0365\ufe20\u034b\u0356\u0bcd\u034f\u0313\u0354\u0358\u034d\u0369\u0356\u030f\u0362\u0310\u035a\u033e\u0336\u064b \u0302emma\u2028
+      ours      ... [CLS] [UNK] st [UNK] [UNK] [UNK] [UNK]
+      reference ... [CLS] [UNK] [UNK] [UNK] [UNK] [UNK] [UNK]
+    explained \U0002367f\U0003507a\u2a99\U000e6712\ub517\u2003\u0644\u0627\x85misses\x85\u0afc\treluctant=\u2003\u1f05\treddish\u300c\x85\u2830\u0d4b\u2003\u118b\u0527\u0ff5\u2003
+      ours      ... [CLS] [UNK] [UNK] \u0644 ##\u0627 ##mis ##ses reluctant
+      reference ... [CLS] [UNK] [UNK] [UNK] reluctant = \u03b1 reddish
+    explained Really\xa0Global\nHogan\t\u1aea\u2003\u11aa\u3174\t0xDEADBEEF\u2003
+      ours      ... global hogan [UNK] 0 ##x ##de ##ad ##bee
+      reference ... global hogan [UNK] [UNK] 0 ##x ##de ##ad
+    explained \uff76\uff9e p\u031f\u1e5fo\u0319t\u035ce\u0313s\u0347t\u036e\xe0n\u031at\u0300s\u036a\r\nng\u01b0\u1eddi\u200arecent\u200ad\u033aa\u033dn\u033b\xee\xe8l\u0325a\u035a\x0bgloss\xa0\U0001f1eb\U0001f1f7\U0001f600\u200a\u033e\x0b%ac\u0349\U00016fe4\u0341\r\n\U00016fef\u033a\tha\u034f\U00016ffb\t\xa0i\u0355d\u0310\u0310e\u036eo\u034f\u034fl\u036eo\u036cg\u031fic\u0313\u0313a\u0312l\u0315\u0315 sadd\x00
+      ours      ... ##oss [UNK] % ac [UNK] [UNK] ideological saddam
+      reference ... ##oss [UNK] % [UNK] [UNK] [UNK] ideological saddam
+    explained \ua97d\ua963\ud7cf\n\ub485\ubbea\xa0\ud693\ua97f\ud7b0\ud7c3\u316a\tHAZARD\r\ncentenary\u3000l\u0363i\u034db\u0366r\u0318a\u0347r\u032cy\u0324\n\U00016fe4\x85\u2033\u0348\r\n[\u2003t\u035bo\u0325i\u0331l\u0328e\u035ft\u032bs\u0314 
+      ours      ... hazard centenary library \u2033 [ toilets [SEP]
+      reference ... hazard centenary library [UNK] \u2033 [ toilets [SEP]
+    explained \ufb01nal\u2028AMSTERDAM\x85handingcollectedadvancedtouristpermitlimofleshbulletsbegunzealandtrappedillnessesaboriginalrichmonddevicewarylissaheatsaffairtradingcaroleequatorialdisastercompaniesconsecratedexpenseprojectsfischerbackstrokesharkmetropolitanmoonslittlesimonesatisfyrexsundayemergencies2005dynastysaltssheet1856strickenremodeledsalmonasdebutssandfiftiesnodesblockenhancesighspreferredeater
+      ours      ... \ufb01 ##nal [UNK] 0 ##x ##de ##ad ##bee
+      reference ... \ufb01 ##nal [UNK] [UNK] 0 ##x ##de ##ad
+    explained republicans\xb7slavery&\x0b\u206c\U0001d135}ahdu\U00016fe4\u3000undefeatedsold\n\u0ba4\u0bae\u0bbf\u0bb4\u0bcd\tove\u0316\u0302\u0332\u032e\u035c\u0308\u0321\u0354\u032f\u0360\u0311\U00016ff0\u064b\u031d\r\n\u03c2 \u05de\u1c3e\u0356\u0310\u034fassigns\ntully\xbfsubtropical\xbfhaydn;\u2003r\u0310u\u0321\u015dt\u0320y\u0313\u2003\u263a\x85Robber\t
+      ours      ... & [UNK] } ah ##du undefeated ##sol ##d
+      reference ... & [UNK] } [UNK] undefeated ##sol ##d [UNK]
+    explained \ufe20\u0300\u0361dressing\u3000\U00016fe4\u2074\x85don't carolbriefs 
+      ours      ... [CLS] dressing \u2074 ##don ' t carol
+      reference ... [CLS] dressing [UNK] ' t carol ##bri
+  ours: vocabulary of 30522 read in 1693 us; 30000 texts gave 320461 numbers in 171043 us, writing them out included
+  made up, at most 16 numbers: 85 differ, 0 of them with no code point that differs by itself; the longest of ours has 16, 10287 texts are cut
+  ours: vocabulary of 30522 read in 1807 us; 30000 texts gave 420843 numbers in 192925 us, writing them out included
+  made up, at most 64 numbers: 98 differ, 0 of them with no code point that differs by itself; the longest of ours has 64, 577 texts are cut
+  ours: vocabulary of 30522 read in 1763 us; 30000 texts gave 433710 numbers in 195783 us, writing them out included
+  made up, at most 128 numbers: 100 differ, 0 of them with no code point that differs by itself; the longest of ours has 128, 21 texts are cut
+  ours: vocabulary of 30522 read in 1703 us; 5 texts gave 37 numbers in 7 us, writing them out included
+  the text '[CLS] a [SEP] b': ours [101, 1031, 18856, 2015, 1033, 1037, 1031, 19802, 1033, 1038, 102], the reference [101, 101, 1037, 102, 1038, 102]  DIFFERENT, as meant: see the README
+  the text 'x[UNK]y': ours [101, 1060, 1031, 4895, 2243, 1033, 1061, 102], the reference [101, 1060, 100, 1061, 102]  DIFFERENT, as meant: see the README
+  the text '[MASK]': ours [101, 1031, 7308, 1033, 102], the reference [101, 103, 102]  DIFFERENT, as meant: see the README
+  the text '[PAD] [pad]': ours [101, 1031, 11687, 1033, 1031, 11687, 1033, 102], the reference [101, 0, 1031, 11687, 1033, 102]  DIFFERENT, as meant: see the README
+  the text '[sep]': ours [101, 1031, 19802, 1033, 102], the reference [101, 1031, 19802, 1033, 102]
+== vocabulary: every character
+  ours: vocabulary of 2195507 read in 109371 us; 2224128 texts gave 8660962 numbers in 1017799 us, writing them out included
+  one code point: 2224128 texts, 1075 differ; the reference gave 8662010 numbers
+    category Mn, alone: 420 code points, U+07FD to U+1E94A; U+07FD gives [CLS] [SEP], the reference [CLS] \u07fd [SEP]
+    category Mn, inside: 420 code points, U+07FD to U+1E94A; U+07FD gives [CLS] a ##b [SEP], the reference [CLS] a ##\u07fd ##b [SEP]
+    category Cf, alone: 20 code points, U+0890 to U+1343F; U+0890 gives [CLS] [SEP], the reference [CLS] \u0890 [SEP]
+    category Cf, inside: 20 code points, U+0890 to U+1343F; U+0890 gives [CLS] a ##b [SEP], the reference [CLS] a ##\u0890 ##b [SEP]
+    category Cn, alone: 96 code points, U+0897 to U+1E6F5; U+0897 gives [CLS] [SEP], the reference [CLS] \u0897 [SEP]
+    category Cn, inside: 97 code points, U+0897 to U+1E6F5; U+0897 gives [CLS] a ##b [SEP], the reference [CLS] a ##\u0897 ##b [SEP]
+    category Mc, alone: 1 code points, U+1734 to U+1734; U+1734 gives [CLS] \u1734 [SEP], the reference [CLS] [SEP]
+    category Mc, inside: 1 code points, U+1734 to U+1734; U+1734 gives [CLS] a ##\u1734 ##b [SEP], the reference [CLS] a ##b [SEP]
+  ours: vocabulary of 2195507 read in 113532 us; 30000 texts gave 1280402 numbers in 338866 us, writing them out included
+  made up: 30000 texts, 386 differ; the reference gave 1280789 numbers
+    386 of them hold a code point that differs by itself; 0 don't
+    explained \ub3ed\ubdd2\ub2b2\ub5fd\t\U000e0041st\U00016fe4\u2054\U0001d1fe\u0350\U0001d139 \u13ba\u0cfe\u0f2d\u1e66\u0afe\r\ndie\u0325\u0316\u1ab0\u0329\u034f\u0351\u0351\u030c\u036e\u031a\u0346\u030f\u034d\u1ab0\u094d\u033f\u035d\U00016ff0\u033b\ufe20\u0365\ufe20\u034b\u0356\u0bcd\u034f\u0313\u0354\u0358\u034d\u0369\u0356\u030f\u0362\u0310\u035a\u033e\u0336\u064b \u0302emma\u2028
+      ours      ... ##\u11b0 s ##t \u2054 \U0001d1fe ##\U0001d139 \uab8a ##\u0cfe
+      reference ... ##\u11b0 s ##t ##\U00016fe4 \u2054 \U0001d1fe ##\U0001d139 \uab8a
+    explained \U0002367f\U0003507a\u2a99\U000e6712\ub517\u2003\u0644\u0627\x85misses\x85\u0afc\treluctant=\u2003\u1f05\treddish\u300c\x85\u2830\u0d4b\u2003\u118b\u0527\u0ff5\u2003
+      ours      ... ##s ##e ##s r ##e ##l ##u ##c
+      reference ... ##s ##e ##s ##\u0afc r ##e ##l ##u
+    explained capitalsministries \ud7d8\u3168\ua969\u2003\u0111\u01b0\u1eddng severn\U000b50e2\ub70f \u0e4f\u0c96\u25b1\u3000DETENTION\u3000\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\xdf\x
+      ours      ... \xa9 ##\U0001d148 ##\U00016ff3 ##w ##e ##a ##t ##t
+      reference ... \xa9 ##\U0001d148 ##\U00016ff3 ##\U00016fe4 ##w ##e ##a ##t
+    explained traveler{lyndon:\n\ud7fd\ud7fa\ua969\ua961\u3000\U00016ff4\U0001d17d\u0340\U00016fe4sp\U0001d10b\u3000co\torganizer_\u3000\uaf5a\r\nquarterlydeserved \u0d15\u0d4d\u0d37 intervie\U000e0041wing\n
+      ours      ... ##\ua969 ##\ua961 \U00016ff4 ##s ##p ##\U0001d10b c ##o
+      reference ... ##\ua969 ##\ua961 \U00016ff4 ##\U00016fe4 ##s ##p ##\U0001d10b c
+    explained Really\xa0Global\nHogan\t\u1aea\u2003\u11aa\u3174\t0xDEADBEEF\u2003
+      ours      ... ##g ##a ##n \u11aa ##\u3174 0 ##x ##d
+      reference ... ##g ##a ##n \u1aea \u11aa ##\u3174 0 ##x
+    explained tryconversely\x0b\u0bcd\u200b'\u20e2\U00016fe4\U00016ffa \U00016ff1su\u2028\ucd9a\u200a\ufffdre\U0001d162\U00016fe8\u2003\u2003 \u0309\U0001d1c8\ufffd\u037e t\u0317i\u0312n\u031dg\u034a\u2028\ufeffrounding\t\u211d
+      ours      ... ##y ' \u20e2 ##\U00016ffa \U00016ff1 ##s ##u \u110e
+      reference ... ##y ' \u20e2 ##\U00016fe4 ##\U00016ffa \U00016ff1 ##s ##u
+    explained ha\u0591\u0591nds\u030f\u030f\x0b\uc67c\ucdf7\ub0af\uca36\r\ninsignificant\u2028\u211d\x85\U000aa25a\U0010e355\U00071dd5\U0005e6db\U0001a28e\U000a5106\U000c63a1\u200a\u035e&\u2028\U00016ff1\U00016ff8\U00016fe4\U00016ffa identifies\U0001f676branched\ufe50
+      ours      ... & \U00016ff1 ##\U00016ff8 ##\U00016ffa i ##d ##e ##n
+      reference ... & \U00016ff1 ##\U00016ff8 ##\U00016fe4 ##\U00016ffa i ##d ##e
+    explained \U0001f44d\U0001f3fd\U0001f600\x85\u0401\u0416\u0418\u041a\tVladimir\x0b\u3002\ufffd\u2025=\U0001d1f9\ufe20,\ufffd\U00016feb\n\u0309\t\u0e01\u0e33 \u0afa\u120f\u2499\u2b75 crossroads\u2003HERO\u200a\u0354\u033bmalmo\uff76\uff9e\u200a\u263a\u2764\ufe0f\u200a
+      ours      ... \U00016feb \u0e01 ##\u0e33 \u120f ##\u2499 ##\u2b75 c ##r
+      reference ... \U00016feb \u0e01 ##\u0e33 \u0afa ##\u120f ##\u2499 ##\u2b75 c
+2877 texts differ in all
+== the code points that differ between a and b, published vocabulary, by category and first Unicode version
+  Cf, Unicode 9.0: 1, U+08E2
+  Cf, Unicode 11.0: 1, U+110CD
+  Cf, Unicode 12.0: 9, U+13430 U+13431 U+13432 U+13433 U+13434 U+13435 and others
+  Cf, Unicode 14.0: 2, U+0890 U+0891
+  Cf, Unicode 15.0: 7, U+13439 U+1343A U+1343B U+1343C U+1343D U+1343E and others
+  Cn, Unicode 16.0: 36, U+0897 U+10D69 U+10D6A U+10D6B U+10D6C U+10D6D and others
+  Cn, Unicode 17.0: 40, U+1ACF U+1AD0 U+1AD1 U+1AD2 U+1AD3 U+1AD4 and others
+  Mc, Unicode 3.2: 1, U+1734
+  Mn, Unicode 3.0: 2, U+1885 U+1886
+  Mn, Unicode 5.2: 1, U+A9BD
+  Mn, Unicode 8.0: 2, U+111C9 U+1171E
+  Mn, Unicode 9.0: 121, U+08D4 U+08D5 U+08D6 U+08D7 U+08D8 U+08D9 and others
+  Mn, Unicode 10.0: 75, U+0AFA U+0AFB U+0AFC U+0AFD U+0AFE U+0AFF and others
+  Mn, Unicode 11.0: 39, U+07FD U+08D3 U+09FE U+0C04 U+A8FF U+10D24 and others
+  Mn, Unicode 12.0: 20, U+0EBA U+119D4 U+119D5 U+119D6 U+119D7 U+119DA and others
+  Mn, Unicode 13.0: 13, U+0B55 U+0D81 U+1ABF U+1AC0 U+A82C U+10EAB and others
+  Mn, Unicode 14.0: 112, U+0898 U+0899 U+089A U+089B U+089C U+089D and others
+  Mn, Unicode 15.0: 35, U+0ECE U+10EFD U+10EFE U+10EFF U+11241 U+11F00 and others
+== the hash table: the most places looked at for one line (src/lib.rt allows 256)
+  vocab.txt: 30522 lines, a table of 65536, at most 21 places
+  every.txt: 2195507 lines, a table of 8388608, at most 15 places
+== reading the published vocabulary, three more runs
+flat   30522 lines: read in 1333 us, every piece looked up in 932 us (best of 5, sum 2328904905)
+   VmHWM:	    1824 kB
+tree   30522 lines: read in 7393 us, every piece looked up in 5920 us (best of 5, sum 2328904905)
+   VmHWM:	    3148 kB
+sorted 30522 lines: read in 4040 us, every piece looked up in 6893 us (best of 5, sum 2328904905)
+   VmHWM:	    2476 kB
+flat   30522 lines: read in 1344 us, every piece looked up in 906 us (best of 5, sum 2328904905)
+   VmHWM:	    1816 kB
+tree   30522 lines: read in 7356 us, every piece looked up in 5933 us (best of 5, sum 2328904905)
+   VmHWM:	    3148 kB
+sorted 30522 lines: read in 3990 us, every piece looked up in 6818 us (best of 5, sum 2328904905)
+   VmHWM:	    2476 kB
+flat   30522 lines: read in 1359 us, every piece looked up in 906 us (best of 5, sum 2328904905)
+   VmHWM:	    1820 kB
+tree   30522 lines: read in 7299 us, every piece looked up in 5836 us (best of 5, sum 2328904905)
+   VmHWM:	    3148 kB
+sorted 30522 lines: read in 4014 us, every piece looked up in 6674 us (best of 5, sum 2328904905)
+   VmHWM:	    2484 kB

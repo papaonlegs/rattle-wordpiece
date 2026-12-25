@@ -1,0 +1,10 @@
+-- What the contracts of rattle_wordpiece speak of. Read this file to know what they promise.
+
+from Prim.Native.Nat use ℕ, ◌<◌
+from native.List use get_or, length
+from std.List use List
+
+-- Every number of the list is below `n`: whichever place is asked for, and whatever stands in for
+-- a place that isn't there, a place inside the list holds a number below `n`.
+abbrev pub AllBelow : ℕ → List ℕ → Type 0
+AllBelow n numbers = (i : ℕ) (default : ℕ) → i < length numbers → get_or numbers i default < n

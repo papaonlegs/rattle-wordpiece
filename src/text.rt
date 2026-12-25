@@ -1,0 +1,171 @@
+//! What a character is and what becomes of it, from the tables.
+
+use crate::tables::{APART, LEFT_OUT, LOWER, MARKS, OTHERS, SIGNS, SPACES};
+
+/// The number of the range that holds `code`. A table has fewer rows than
+/// 2^64, so 64 halvings always end the search.
+#[total]
+fn in_ranges(rows: &[(u32, u32, u8)], code: u32) -> Option<u8> {
+    let mut low: usize = 0;
+    let mut high: usize = rows.len();
+    for _ in 0..64 {
+        if low >= high {
+            return None;
+        }
+        let middle = low.wrapping_add(high.wrapping_sub(low) / 2);
+        match rows.get(middle) {
+            Some((first, last, tag)) => {
+                if code < *first {
+                    high = middle;
+                } else if code > *last {
+                    low = middle.wrapping_add(1);
+                } else {
+                    return Some(*tag);
+                }
+            }
+            None => return None,
+        }
+    }
+    None
+}
+
+/// Control, format and private-use characters, which the text loses. Tab,
+/// line feed and carriage return are white space instead.
+#[total]
+pub fn is_left_out(code: u32) -> bool {
+    if code < 0x80 {
+        return (code < 0x20 && code != 0x09 && code != 0x0A && code != 0x0D) || code == 0x7F;
+    }
+    in_ranges(LEFT_OUT.as_slice(), code).is_some()
+}
+
+#[total]
+pub fn is_space(code: u32) -> bool {
+    if code < 0x80 {
+        return code == 0x20 || code == 0x09 || code == 0x0A || code == 0x0D;
+    }
+    in_ranges(SPACES.as_slice(), code).is_some()
+}
+
+/// Punctuation, and the ASCII signs that BERT counts with it: all of
+/// `!` to `/`, `:` to `@`, `[` to `` ` `` and `{` to `~`.
+#[total]
+pub fn is_sign(code: u32) -> bool {
+    if code < 0x80 {
+        return (code >= 0x21 && code <= 0x2F)
+            || (code >= 0x3A && code <= 0x40)
+            || (code >= 0x5B && code <= 0x60)
+            || (code >= 0x7B && code <= 0x7E);
+    }
+    in_ranges(SIGNS.as_slice(), code).is_some()
+}
+
+/// The blocks whose characters BERT makes words of their own. The sixth
+/// starts at 2B920 as in the reference tokenizer, not at 2B820 as in BERT's
+/// first code: the 256 characters between are no words of their own there,
+/// and the models were measured with it.
+#[total]
+pub fn is_cjk(code: u32) -> bool {
+    (code >= 0x4E00 && code <= 0x9FFF)
+        || (code >= 0x3400 && code <= 0x4DBF)
+        || (code >= 0x20000 && code <= 0x2A6DF)
+        || (code >= 0x2A700 && code <= 0x2B73F)
+        || (code >= 0x2B740 && code <= 0x2B81F)
+        || (code >= 0x2B920 && code <= 0x2CEAF)
+        || (code >= 0xF900 && code <= 0xFAFF)
+        || (code >= 0x2F800 && code <= 0x2FA1F)
+}
+
+/// What a decomposed character does in a run of marks.
+#[derive(Drop, Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Place {
+    /// It starts a new run, and stays.
+    Starter,
+    /// A nonspacing mark of class 0: it ends the run, and is dropped.
+    MarkThatEnds,
+    /// A nonspacing mark inside a run: dropped.
+    Mark,
+    /// Another character with a combining class: it stays, in the order of its class.
+    Other(u8),
+}
+
+#[total]
+pub fn place(code: u32) -> Place {
+    if code < 0x300 {
+        return Place::Starter;
+    }
+    match in_ranges(MARKS.as_slice(), code) {
+        Some(1) => Place::MarkThatEnds,
+        Some(_) => Place::Mark,
+        None => match in_ranges(OTHERS.as_slice(), code) {
+            Some(class) => Place::Other(class),
+            None => Place::Starter,
+        },
+    }
+}
+
+/// The canonical decomposition of a character, filled up with 0. All 0 if it
+/// has none. Hangul syllables are computed, not looked up.
+#[total]
+pub fn apart(code: u32) -> [u32; 4] {
+    if code < 0xC0 {
+        return [0, 0, 0, 0];
+    }
+    if code >= 0xAC00 && code <= 0xD7A3 {
+        let index = code.wrapping_sub(0xAC00);
+        let tail = index % 28;
+        let lead = 0x1100u32.wrapping_add(index / 588);
+        let vowel = 0x1161u32.wrapping_add((index % 588) / 28);
+        return [lead, vowel, if tail == 0 { 0 } else { 0x11A7u32.wrapping_add(tail) }, 0];
+    }
+    let mut low: usize = 0;
+    let mut high: usize = APART.len();
+    for _ in 0..64 {
+        if low >= high {
+            return [0, 0, 0, 0];
+        }
+        let middle = low.wrapping_add(high.wrapping_sub(low) / 2);
+        match APART.get(middle) {
+            Some([from, a, b, c, d]) => {
+                if code < *from {
+                    high = middle;
+                } else if code > *from {
+                    low = middle.wrapping_add(1);
+                } else {
+                    return [*a, *b, *c, *d];
+                }
+            }
+            None => return [0, 0, 0, 0],
+        }
+    }
+    [0, 0, 0, 0]
+}
+
+/// The lower case of a character, or the character.
+#[total]
+pub fn lower(code: u32) -> u32 {
+    if code < 0x80 {
+        return if code >= 0x41 && code <= 0x5A { code.wrapping_add(0x20) } else { code };
+    }
+    let mut low: usize = 0;
+    let mut high: usize = LOWER.len();
+    for _ in 0..64 {
+        if low >= high {
+            return code;
+        }
+        let middle = low.wrapping_add(high.wrapping_sub(low) / 2);
+        match LOWER.get(middle) {
+            Some((from, to)) => {
+                if code < *from {
+                    high = middle;
+                } else if code > *from {
+                    low = middle.wrapping_add(1);
+                } else {
+                    return *to;
+                }
+            }
+            None => return code,
+        }
+    }
+    code
+}

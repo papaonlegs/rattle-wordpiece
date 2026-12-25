@@ -1,0 +1,70 @@
+INFO: 12 processes: 3 action cache hit, 10 disk cache hit, 2 internal.
+INFO: Build completed successfully, 12 total actions
+build exit 0
+model name	: INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.10GHz
+4
+== cases 
+tables of Unicode 17.0.0
+ok   a line's number is its place, from 0
+ok   what isn't there has no number
+ok   every piece gives its number and every number its piece
+ok   the numbers of [UNK], [CLS] and [SEP]
+ok   words, a longer word in pieces, a full stop
+ok   the longest piece first, three pieces
+ok   a word with a part that has no piece is [UNK], all of it
+ok   accents go, written either way
+ok   several marks on a letter
+ok   lower case of a dotted I, the Kelvin sign and the ohm sign
+ok   ß stays ß, and SS is no ß
+ok   control and format characters leave no gap
+ok   every kind of white space ends a word
+ok   a vertical tab and a next-line sign are control characters, no white space
+ok   CJK characters are words of their own
+ok   a CJK compatibility character too
+ok   the sixth CJK block starts where the reference has it
+ok   a Hangul syllable falls into its three parts
+ok   a comma and a dollar sign are words
+ok   punctuation outside ASCII is a word too
+ok   a character that decomposes into a sign
+ok   marks that stay are put in the order of their class
+ok   a mark of class 0 ends a run, so nothing changes places over it
+ok   Greek, with a tonos and in capitals
+ok   nothing
+ok   white space and a mark alone
+ok   a word of 100 characters is cut into pieces
+ok   a word of 101 characters is [UNK]
+ok   the 100 are counted after the marks are gone
+ok   cut to the most allowed, with [SEP] kept
+ok   the cut may fall inside a word
+ok   room for the two marks only
+ok   room for one
+ok   room for none
+ok   pieces alone, cut
+ok   refused: an empty vocabulary
+ok   refused: an empty line in the middle
+ok   refused: an empty line at the end
+ok   refused: a line feed alone
+ok   refused: a piece on two lines
+ok   refused: no [UNK]
+ok   refused: no [CLS]
+ok   refused: no [SEP]
+ok   carriage returns and a last line without a line feed are read
+ok   white space at the end of a line is dropped, at its start kept
+ok   each of the 24 kinds of white space at the end of a line is dropped, no other character
+ok   refused: a line of white space alone
+ok   refused: a piece on two lines, once with a blank after it
+ok   200 lines on one place of the hash table are all found
+ok   refused: 300 lines on one place of the hash table
+ok   a mark that stays is one of the 100
+ok   with one more the word is [UNK], and the next word is read
+ok   a letter and 99 marks that stay are cut into pieces
+ok   a letter and 100 marks that stay are [UNK]
+ok   a word of 32,000,000 characters is [UNK], in less than 1 MB more memory
+ok   a run of 10,000,000 marks that stay is [UNK], in less than 1 MB more memory
+ok   the text isn't read on once there are enough pieces
+ok   20,000 made-up texts: every number is a line of the vocabulary
+ok   20,000 made-up texts: never more numbers than allowed
+ok   20,000 made-up texts: the pieces alone are those between [CLS] and [SEP]
+ok   20,000 made-up texts: the same numbers each time
+61 passed, 0 failed
+exit 0

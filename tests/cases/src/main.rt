@@ -1,0 +1,513 @@
+//! Self-checking tests for rattle_wordpiece. Exits non-zero if anything fails.
+//!
+//!   cases                              the checks, on small vocabularies
+//!   cases pieces VOCAB TEXTS OUT MOST  one line of numbers for each text; TEXTS has
+//!                                      a text a line, as the hex digits of its UTF-8
+//!   cases load VOCAB flat|tree|sorted  how long reading a vocabulary takes, three ways
+
+#![targets("x86_64-linux")]
+
+use std::collections::BTreeMap;
+use std::string::String;
+use std::time::Instant;
+use std::vec::Vec;
+
+use rattle_wordpiece::{Damage, MAX_WORD, UNICODE, Vocabulary};
+
+#[derive(Drop)]
+struct Tally {
+    passed: u32,
+    failed: u32,
+}
+
+impl Tally {
+    #[unconfined]
+    fn check(&mut self, ok: bool, what: &str) {
+        println!("{} {}", if ok { "ok  " } else { "FAIL" }, what);
+        if ok {
+            self.passed = self.passed.saturating_add(1);
+        } else {
+            self.failed = self.failed.saturating_add(1);
+        }
+    }
+
+    /// The pieces of `text`, written out, are `want`.
+    #[unconfined]
+    fn gives(&mut self, vocabulary: &Vocabulary, text: &str, most: usize, want: &str, what: &str) {
+        let got = shown(vocabulary, vocabulary.encode(text, most).as_slice());
+        if got.as_str() != want {
+            println!("     got  {}\n     want {}", got, want);
+        }
+        self.check(got.as_str() == want, what);
+    }
+
+    #[unconfined]
+    fn refuses(&mut self, text: &str, with: Damage, what: &str) {
+        let ok = match Vocabulary::from_text(text) {
+            Ok(_) => false,
+            Err(damage) => damage == with,
+        };
+        self.check(ok, what);
+    }
+}
+
+/// The pieces as they are in the vocabulary, with a space between.
+fn shown(vocabulary: &Vocabulary, numbers: &[u32]) -> String {
+    let mut out = String::new();
+    for number in numbers.iter() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(vocabulary.piece(*number).unwrap_or("<no such piece>"));
+    }
+    out
+}
+
+/// A fixed stream of numbers (xorshift64*).
+#[derive(Drop)]
+struct Dice {
+    state: u64,
+}
+
+impl Dice {
+    fn next(&mut self) -> u64 {
+        let mut x = self.state;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.state = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    fn below(&mut self, top: u64) -> u64 {
+        (self.next() >> 11).checked_rem(top).unwrap_or(0)
+    }
+}
+
+const SMALL: &str = "[PAD]\n[UNK]\n[CLS]\n[SEP]\nthe\nquick\nbrown\nfox\njump\n##s\n##ed\n.\n,\n!\n$\nun\n##believ\n##able\ncafe\nnaive\nresume\n中\n文\n\u{1112}\n##\u{1161}\n##\u{11AB}\na\n##a\nε\n##λ\ni\nstraße\nω\nk\n`\n##\u{302E}\n##\u{1D165}\n##\u{1D16D}\nx\n##y\n";
+
+/// A text of made-up characters from many parts of Unicode.
+fn made_up(dice: &mut Dice) -> String {
+    const POOLS: [(u32, u32); 16] = [
+        (0x20, 0x7F), (0x20, 0x7F), (0x61, 0x7B), (0x00, 0x20), (0xA0, 0x250), (0x300, 0x370), (0x370, 0x400),
+        (0x600, 0x700), (0xE00, 0xE80), (0x1100, 0x1200), (0x2000, 0x2070), (0x3000, 0x3100), (0x4E00, 0x4F00),
+        (0xAC00, 0xAD00), (0x1F300, 0x1F700), (0x0, 0x110000),
+    ];
+    let mut out = String::new();
+    let length = dice.below(40);
+    for _ in 0..length {
+        let (low, high) = match POOLS.get(dice.below(16) as usize) {
+            Some(pool) => *pool,
+            None => (0x61, 0x7B),
+        };
+        let code = low.wrapping_add(u32::try_from(dice.below(u64::from(high.wrapping_sub(low)))).unwrap_or(0));
+        if let Some(c) = char::from_u32(code) {
+            out.push(c);
+        }
+        if dice.below(5) == 0 {
+            out.push(' ');
+        }
+    }
+    out
+}
+
+/// The most memory this process has had so far, in kB. 0 if the system doesn't say.
+#[unconfined]
+fn peak() -> u64 {
+    let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
+        return 0;
+    };
+    for line in status.lines() {
+        if line.starts_with("VmHWM") {
+            let mut kb: u64 = 0;
+            for byte in line.as_bytes().iter() {
+                if *byte >= 0x30 && *byte <= 0x39 {
+                    kb = kb.saturating_mul(10).saturating_add(u64::from((*byte).wrapping_sub(0x30)));
+                }
+            }
+            return kb;
+        }
+    }
+    0
+}
+
+/// `count` times `c`.
+fn many(c: char, count: usize) -> String {
+    let mut out = String::with_capacity(count.saturating_mul(c.len_utf8()));
+    for _ in 0..count {
+        out.push(c);
+    }
+    out
+}
+
+/// A vocabulary with `count` lines that the library's hash puts on one place of
+/// a table of up to 1,024 places.
+fn colliding(count: usize) -> String {
+    let mut out = String::from("[UNK]\n[CLS]\n[SEP]\n");
+    let mut found: usize = 0;
+    for number in 0..4_000_000u32 {
+        if found >= count {
+            break;
+        }
+        let line = format!("w{}", number);
+        let mut state: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in line.as_bytes().iter() {
+            state = (state ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01B3);
+        }
+        if (state ^ (state >> 29)) & 1023 == 77 {
+            out.push_str(line.as_str());
+            out.push('\n');
+            found = found.saturating_add(1);
+        }
+    }
+    out
+}
+
+#[unconfined]
+fn checks() -> u32 {
+    let mut tally = Tally { passed: 0, failed: 0 };
+    println!("tables of Unicode {}", UNICODE);
+    let Ok(small) = Vocabulary::from_text(SMALL) else {
+        println!("FAIL the small vocabulary is refused");
+        return 1;
+    };
+    tally.check(small.len() == 40 && small.number("fox") == Some(7) && small.number("##s") == Some(9), "a line's number is its place, from 0");
+    tally.check(small.number("s").is_none() && small.number("").is_none() && small.piece(40).is_none(), "what isn't there has no number");
+    let mut round = true;
+    for line in 0..small.len() {
+        let number = u32::try_from(line).unwrap_or(0);
+        round = round && small.piece(number).and_then(|piece| small.number(piece)) == Some(number);
+    }
+    tally.check(round, "every piece gives its number and every number its piece");
+    tally.check(small.marks() == (1, 2, 3), "the numbers of [UNK], [CLS] and [SEP]");
+
+    tally.gives(&small, "The quick brown fox jumps.", 64, "[CLS] the quick brown fox jump ##s . [SEP]", "words, a longer word in pieces, a full stop");
+    tally.gives(&small, "UNBELIEVABLE!", 64, "[CLS] un ##believ ##able ! [SEP]", "the longest piece first, three pieces");
+    tally.gives(&small, "unbelievably quick", 64, "[CLS] [UNK] quick [SEP]", "a word with a part that has no piece is [UNK], all of it");
+    tally.gives(&small, "Café NAÏVE re\u{301}sume\u{301}", 64, "[CLS] cafe naive resume [SEP]", "accents go, written either way");
+    tally.gives(&small, "a\u{323}\u{301} a\u{301}\u{323} \u{1EA5}", 64, "[CLS] a a a [SEP]", "several marks on a letter");
+    tally.gives(&small, "\u{130} I \u{212A} \u{2126}", 64, "[CLS] i i k ω [SEP]", "lower case of a dotted I, the Kelvin sign and the ohm sign");
+    tally.gives(&small, "STRASSE Straße", 64, "[CLS] [UNK] straße [SEP]", "ß stays ß, and SS is no ß");
+    tally.gives(&small, "qu\u{0}i\u{200B}c\u{AD}k\u{FFFD} the\u{7F}", 64, "[CLS] quick the [SEP]", "control and format characters leave no gap");
+    tally.gives(&small, "the\tquick\r\nbrown\u{A0}fox\u{2003}the\u{3000}fox\u{2028}the", 64, "[CLS] the quick brown fox the fox the [SEP]", "every kind of white space ends a word");
+    tally.gives(&small, "the\u{B}fox the\u{85}fox", 64, "[CLS] [UNK] [UNK] [SEP]", "a vertical tab and a next-line sign are control characters, no white space");
+    tally.gives(&small, "中文 the中fox文", 64, "[CLS] 中 文 the 中 fox 文 [SEP]", "CJK characters are words of their own");
+    tally.gives(&small, "\u{2F8A5}the", 64, "[CLS] [UNK] the [SEP]", "a CJK compatibility character too");
+    tally.gives(&small, "the\u{2B920} the\u{2B91F}", 64, "[CLS] the [UNK] [UNK] [SEP]", "the sixth CJK block starts where the reference has it");
+    tally.gives(&small, "한 \u{1112}\u{1161}\u{11AB}", 64, "[CLS] \u{1112} ##\u{1161} ##\u{11AB} \u{1112} ##\u{1161} ##\u{11AB} [SEP]", "a Hangul syllable falls into its three parts");
+    tally.gives(&small, "fox,quick$the", 64, "[CLS] fox , quick $ the [SEP]", "a comma and a dollar sign are words");
+    tally.gives(&small, "fox\u{2014}the\u{FF0C}fox\u{3002}", 64, "[CLS] fox [UNK] the [UNK] fox [UNK] [SEP]", "punctuation outside ASCII is a word too");
+    tally.gives(&small, "\u{1FEF}the \u{37E}", 64, "[CLS] ` the [UNK] [SEP]", "a character that decomposes into a sign");
+    tally.gives(&small, "x\u{1D16D}\u{1D165}y x\u{302E}\u{16FF0}y", 64, "[CLS] x ##\u{1D165} ##\u{1D16D} ##y [UNK] [SEP]", "marks that stay are put in the order of their class");
+    tally.gives(&small, "x\u{1D16D}\u{34F}\u{1D165}", 64, "[CLS] x ##\u{1D16D} ##\u{1D165} [SEP]", "a mark of class 0 ends a run, so nothing changes places over it");
+    tally.gives(&small, "ε\u{301}λλ ΕΛΛ", 64, "[CLS] ε ##λ ##λ ε ##λ ##λ [SEP]", "Greek, with a tonos and in capitals");
+    tally.gives(&small, "", 64, "[CLS] [SEP]", "nothing");
+    tally.gives(&small, " \u{301}\n", 64, "[CLS] [SEP]", "white space and a mark alone");
+
+    let mut long = String::new();
+    for _ in 0..MAX_WORD {
+        long.push('a');
+    }
+    tally.check(small.pieces(long.as_str(), 500).len() == MAX_WORD, "a word of 100 characters is cut into pieces");
+    long.push('a');
+    tally.check(small.pieces(long.as_str(), 500).as_slice() == &[1u32], "a word of 101 characters is [UNK]");
+    let mut accented = String::new();
+    for _ in 0..60 {
+        accented.push_str("a\u{301}\u{323}");
+    }
+    tally.check(small.pieces(accented.as_str(), 500).len() == 60, "the 100 are counted after the marks are gone");
+
+    tally.gives(&small, "the quick brown fox jumps", 5, "[CLS] the quick brown [SEP]", "cut to the most allowed, with [SEP] kept");
+    tally.gives(&small, "the unbelievable", 5, "[CLS] the un ##believ [SEP]", "the cut may fall inside a word");
+    tally.gives(&small, "the quick", 2, "[CLS] [SEP]", "room for the two marks only");
+    tally.gives(&small, "the quick", 1, "[CLS]", "room for one");
+    tally.gives(&small, "the quick", 0, "", "room for none");
+    tally.check(small.pieces("the quick brown", 2).as_slice() == &[4u32, 5], "pieces alone, cut");
+
+    tally.refuses("", Damage::Empty, "refused: an empty vocabulary");
+    tally.refuses("[UNK]\n[CLS]\n\n[SEP]\n", Damage::EmptyLine, "refused: an empty line in the middle");
+    tally.refuses("[UNK]\n[CLS]\n[SEP]\n\n", Damage::EmptyLine, "refused: an empty line at the end");
+    tally.refuses("\n", Damage::EmptyLine, "refused: a line feed alone");
+    tally.refuses("[UNK]\n[CLS]\n[SEP]\nthe\na\nthe\n", Damage::Twice, "refused: a piece on two lines");
+    tally.refuses("[CLS]\n[SEP]\nthe\n", Damage::NoMark, "refused: no [UNK]");
+    tally.refuses("[UNK]\n[SEP]\nthe\n", Damage::NoMark, "refused: no [CLS]");
+    tally.refuses("[UNK]\n[CLS]\nthe\n", Damage::NoMark, "refused: no [SEP]");
+    let other = Vocabulary::from_text("[UNK]\r\n[CLS]\r\n[SEP]\r\nthe");
+    tally.check(match &other { Ok(read) => read.len() == 4 && read.number("the") == Some(3) && read.number("[SEP]") == Some(2), Err(_) => false }, "carriage returns and a last line without a line feed are read");
+
+    // White space at the end of a line, as the reference reads it.
+    let blanks = Vocabulary::from_text("[UNK]\n[CLS] \n[SEP]\t\nthe \nfox\u{3000}\t \r\n a\n");
+    tally.check(match &blanks { Ok(read) => read.len() == 6 && read.number("the") == Some(3) && read.number("the ").is_none() && read.number("fox") == Some(4) && read.number(" a") == Some(5), Err(_) => false }, "white space at the end of a line is dropped, at its start kept");
+    let mut every = String::from("[UNK]\n[CLS]\n[SEP]\n");
+    // The characters that the reader of tokenizers 0.23.3 drops, and last two that it keeps.
+    const ENDS: [char; 26] = [
+        '\t', '\u{B}', '\u{C}', '\r', ' ', '\u{85}', '\u{A0}', '\u{1680}', '\u{2000}', '\u{2001}', '\u{2002}', '\u{2003}',
+        '\u{2004}', '\u{2005}', '\u{2006}', '\u{2007}', '\u{2008}', '\u{2009}', '\u{200A}', '\u{2028}', '\u{2029}', '\u{202F}',
+        '\u{205F}', '\u{3000}', '\u{1C}', '\u{200B}',
+    ];
+    for (line, end) in ENDS.iter().enumerate() {
+        every.push_str(format!("p{}{}\n", line, end).as_str());
+    }
+    tally.check(match Vocabulary::from_text(every.as_str()) {
+        Ok(read) => read.number("p0") == Some(3) && read.number("p23") == Some(26) && read.number("p24").is_none() && read.number("p25").is_none()
+            && (0..24u32).all(|line| read.number(format!("p{}", line).as_str()) == Some(line.wrapping_add(3))),
+        Err(_) => false,
+    }, "each of the 24 kinds of white space at the end of a line is dropped, no other character");
+    tally.refuses("[UNK]\n[CLS]\n[SEP]\n \t\nthe\n", Damage::EmptyLine, "refused: a line of white space alone");
+    tally.refuses("[UNK]\n[CLS]\n[SEP]\nthe\nthe \n", Damage::Twice, "refused: a piece on two lines, once with a blank after it");
+
+    // Lines chosen to fall on one place of the hash table.
+    let crowd = colliding(200);
+    let read = Vocabulary::from_text(crowd.as_str());
+    let mut all = false;
+    if let Ok(crowded) = &read {
+        all = crowded.len() == 203;
+        for (line, piece) in crowd.lines().enumerate() {
+            all = all && crowded.number(piece) == u32::try_from(line).ok();
+        }
+    }
+    tally.check(all, "200 lines on one place of the hash table are all found");
+    tally.refuses(colliding(300).as_str(), Damage::TooLarge, "refused: 300 lines on one place of the hash table");
+
+    // Words and runs of marks past the 100, and what is kept of them.
+    let mut joined = many('a', 98);
+    joined.push('\u{302E}');
+    joined.push('y');
+    tally.check(small.pieces(joined.as_str(), 500).len() == 100, "a mark that stays is one of the 100");
+    let mut over = many('a', 99);
+    over.push('\u{302E}');
+    over.push_str("y the");
+    tally.check(small.pieces(over.as_str(), 500).as_slice() == &[1u32, 4], "with one more the word is [UNK], and the next word is read");
+    let mut marked = String::from("x");
+    marked.push_str(many('\u{302E}', 99).as_str());
+    tally.check(small.pieces(marked.as_str(), 500).len() == 100, "a letter and 99 marks that stay are cut into pieces");
+    marked.push_str("\u{302E} the");
+    tally.check(small.pieces(marked.as_str(), 500).as_slice() == &[1u32, 4], "a letter and 100 marks that stay are [UNK]");
+
+    let endless = many('a', 32_000_000);
+    let before = peak();
+    let one = small.encode(endless.as_str(), 64);
+    let rise = peak().saturating_sub(before);
+    tally.check(before > 0 && one.as_slice() == &[2u32, 1, 3] && rise < 1024, "a word of 32,000,000 characters is [UNK], in less than 1 MB more memory");
+    drop(endless);
+    let endless = many('\u{302E}', 10_000_000);
+    let before = peak();
+    let one = small.encode(endless.as_str(), 64);
+    let rise = peak().saturating_sub(before);
+    tally.check(before > 0 && one.as_slice() == &[2u32, 1, 3] && rise < 1024, "a run of 10,000,000 marks that stay is [UNK], in less than 1 MB more memory");
+    drop(endless);
+
+    // Reading 16,000,000 characters 200 times would take many seconds.
+    let words = many('.', 16_000_000);
+    let clock = Instant::now();
+    let mut cut = true;
+    for _ in 0..200 {
+        cut = cut && small.encode(words.as_str(), 5).as_slice() == &[2u32, 11, 11, 11, 3];
+        if clock.elapsed().as_millis() > 2000 {
+            break;
+        }
+    }
+    tally.check(cut && clock.elapsed().as_millis() < 2000, "the text isn't read on once there are enough pieces");
+
+    // Made-up text: every number is a line's, the count keeps to the limit, and
+    // the pieces alone are what is between the two marks.
+    let mut dice = Dice { state: 0x9E37_79B9_7F4A_7C15 };
+    let (mut inside, mut within, mut agree, mut same_twice) = (true, true, true, true);
+    for round in 0..20000u64 {
+        let text = made_up(&mut dice);
+        let most = (round % 40) as usize;
+        let numbers = small.encode(text.as_str(), most);
+        within = within && numbers.len() <= most;
+        for number in numbers.iter() {
+            inside = inside && (*number as usize) < small.len();
+        }
+        let alone = small.pieces(text.as_str(), most.saturating_sub(2));
+        if most >= 2 {
+            agree = agree && numbers.get(1..numbers.len().saturating_sub(1)) == Some(alone.as_slice());
+        }
+        same_twice = same_twice && small.encode(text.as_str(), most) == numbers;
+    }
+    tally.check(inside, "20,000 made-up texts: every number is a line of the vocabulary");
+    tally.check(within, "20,000 made-up texts: never more numbers than allowed");
+    tally.check(agree, "20,000 made-up texts: the pieces alone are those between [CLS] and [SEP]");
+    tally.check(same_twice, "20,000 made-up texts: the same numbers each time");
+
+    println!("{} passed, {} failed", tally.passed, tally.failed);
+    tally.failed
+}
+
+fn hex(digit: u8) -> Option<u8> {
+    if digit >= 0x30 && digit <= 0x39 {
+        Some(digit.wrapping_sub(0x30))
+    } else if digit >= 0x61 && digit <= 0x66 {
+        Some(digit.wrapping_sub(0x57))
+    } else if digit >= 0x41 && digit <= 0x46 {
+        Some(digit.wrapping_sub(0x37))
+    } else {
+        None
+    }
+}
+
+/// The text that a line of hex digits stands for.
+fn from_hex(line: &str) -> Option<String> {
+    let mut bytes: Vec<u8> = Vec::with_capacity(line.len() / 2);
+    let mut high: Option<u8> = None;
+    for digit in line.as_bytes().iter() {
+        let value = hex(*digit)?;
+        match high {
+            Some(first) => {
+                bytes.push((first << 4) | value);
+                high = None;
+            }
+            None => high = Some(value),
+        }
+    }
+    if high.is_some() {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
+
+#[unconfined]
+fn pieces(vocabulary: &str, texts: &str, to: &str, most: usize) -> u8 {
+    let (Ok(lines), Ok(texts)) = (std::fs::read_to_string(vocabulary), std::fs::read_to_string(texts)) else {
+        println!("can't read one of the two files");
+        return 2;
+    };
+    let clock = Instant::now();
+    let vocabulary = match Vocabulary::from_text(lines.as_str()) {
+        Ok(vocabulary) => vocabulary,
+        Err(damage) => {
+            println!("no vocabulary: {:?}", damage);
+            return 1;
+        }
+    };
+    let read_in = clock.elapsed().as_micros();
+    let mut out = String::new();
+    let (mut count, mut total) = (0u64, 0u64);
+    let clock = Instant::now();
+    for line in texts.lines() {
+        let Some(text) = from_hex(line) else {
+            println!("a line that is no hex of UTF-8");
+            return 2;
+        };
+        let numbers = vocabulary.encode(text.as_str(), most);
+        count = count.wrapping_add(1);
+        total = total.wrapping_add(numbers.len() as u64);
+        for (place, number) in numbers.iter().enumerate() {
+            if place > 0 {
+                out.push(' ');
+            }
+            out.push_str(format!("{}", number).as_str());
+        }
+        out.push('\n');
+    }
+    let split_in = clock.elapsed().as_micros();
+    println!("vocabulary of {} read in {} us; {} texts gave {} numbers in {} us, writing them out included", vocabulary.len(), read_in, count, total, split_in);
+    match std::fs::write(to, out.as_bytes()) {
+        Ok(()) => 0,
+        Err(_) => 2,
+    }
+}
+
+#[unconfined]
+fn memory() {
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        for line in status.lines() {
+            if line.starts_with("VmHWM") {
+                println!("   {}", line);
+            }
+        }
+    }
+}
+
+/// Reads a vocabulary one of three ways, looks every piece up, and says how long both took.
+#[unconfined]
+fn load(path: &str, way: &str) -> u8 {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        println!("can't read {}", path);
+        return 2;
+    };
+    let mut asked: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        asked.push(line);
+    }
+    let mut best: (u128, u128) = (u128::MAX, u128::MAX);
+    let mut found: u64 = 0;
+    for _ in 0..5 {
+        let clock = Instant::now();
+        match way {
+            "flat" => {
+                let Ok(vocabulary) = Vocabulary::from_text(text.as_str()) else {
+                    println!("no vocabulary");
+                    return 1;
+                };
+                let read_in = clock.elapsed().as_nanos();
+                let clock = Instant::now();
+                for piece in asked.iter() {
+                    found = found.wrapping_add(u64::from(vocabulary.number(piece).unwrap_or(0)));
+                }
+                best = (best.0.min(read_in), best.1.min(clock.elapsed().as_nanos()));
+            }
+            "tree" => {
+                let mut tree: BTreeMap<String, u32> = BTreeMap::new();
+                for (line, piece) in text.lines().enumerate() {
+                    tree.insert(String::from(piece), u32::try_from(line).unwrap_or(0));
+                }
+                let read_in = clock.elapsed().as_nanos();
+                let clock = Instant::now();
+                for piece in asked.iter() {
+                    found = found.wrapping_add(u64::from(tree.get(*piece).copied().unwrap_or(0)));
+                }
+                best = (best.0.min(read_in), best.1.min(clock.elapsed().as_nanos()));
+            }
+            _ => {
+                let mut sorted: Vec<(&str, u32)> = Vec::new();
+                for (line, piece) in text.lines().enumerate() {
+                    sorted.push((piece, u32::try_from(line).unwrap_or(0)));
+                }
+                sorted.sort_unstable();
+                let read_in = clock.elapsed().as_nanos();
+                let clock = Instant::now();
+                for piece in asked.iter() {
+                    if let Ok(at) = sorted.binary_search_by(|row| row.0.cmp(piece)) {
+                        found = found.wrapping_add(u64::from(sorted.get(at).map(|row| row.1).unwrap_or(0)));
+                    }
+                }
+                best = (best.0.min(read_in), best.1.min(clock.elapsed().as_nanos()));
+            }
+        }
+    }
+    println!("{:<6} {} lines: read in {} us, every piece looked up in {} us (best of 5, sum {})", way, asked.len(), best.0 / 1000, best.1 / 1000, found);
+    memory();
+    0
+}
+
+fn word(given: &Vec<String>, at: usize) -> &str {
+    match given.get(at) {
+        Some(text) => text.as_str(),
+        None => "",
+    }
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let Ok(given) = std::env::try_args() else {
+        return 2;
+    };
+    let given: Vec<String> = given.collect();
+    match word(&given, 1) {
+        "" => {
+            if checks() > 0 {
+                return 1;
+            }
+            0
+        }
+        "pieces" => pieces(word(&given, 2), word(&given, 3), word(&given, 4), word(&given, 5).parse::<usize>().unwrap_or(512)),
+        "load" => load(word(&given, 2), word(&given, 3)),
+        _ => {
+            println!("cases | cases pieces VOCAB TEXTS OUT MOST | cases load VOCAB flat|tree|sorted");
+            2
+        }
+    }
+}

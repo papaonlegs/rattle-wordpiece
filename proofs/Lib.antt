@@ -1,0 +1,12 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs {𝓁} ⦃this_target : ThisTarget⦄ where
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+from Rattle.core.specs.Lemmas.Traits.Listing use each_has, items
+use Rattle.rattle_wordpiece.crate.needs {𝓁} as needs
+from Prim.Native.Nat use ◌<◌
+
+-- `all` over the numbers says of each place what the contract says of the list.
+pub all_below-returns : needs.all_below-returns-goal
+all_below-returns it =
+    let all = each_has (λ p. p < it.args.n) it.all.ensures.value (items it.iter.ensures.value) grind in
+    grind

@@ -1,0 +1,103 @@
+PROOF: a word's next piece starts where the last one did
+      error: `impl-Vocabulary-cut` has goals that its tactic doesn't prove
+          goal pieces-smaller, line 431 : (impl-Vocabulary-cut.pieces-measure { args = { self = args.self.now; word = args.word.now; chars = args.chars; out
+      build exit 1
+PROOF: encode doesn't cut to the limit
+      error: `impl-Vocabulary-encode` has goals that its tactic doesn't prove
+          goal returns, line 280 : ⟦length result ≤ most⟧ where most = args.most, result = checked.result
+      build exit 1
+TEST: a tab is a control character
+      build exit 0
+      FAIL every kind of white space ends a word
+      60 passed, 1 failed
+TEST: a mark of class 0 doesn't end a run
+      build exit 0
+      FAIL a mark of class 0 ends a run, so nothing changes places over it
+      60 passed, 1 failed
+TEST: marks that stay keep the order of the text
+      build exit 0
+      FAIL marks that stay are put in the order of their class
+      60 passed, 1 failed
+TEST: a word of 100 characters is already too long
+      build exit 0
+      FAIL a word of 100 characters is cut into pieces
+      FAIL a mark that stays is one of the 100
+      FAIL a letter and 99 marks that stay are cut into pieces
+      58 passed, 3 failed
+TEST: no lower case outside ASCII
+      build exit 0
+      FAIL lower case of a dotted I, the Kelvin sign and the ohm sign
+      FAIL Greek, with a tonos and in capitals
+      59 passed, 2 failed
+TEST: a piece that goes on is looked up without its ##
+      build exit 0
+      FAIL words, a longer word in pieces, a full stop
+      FAIL the longest piece first, three pieces
+      FAIL a Hangul syllable falls into its three parts
+      FAIL marks that stay are put in the order of their class
+      FAIL a mark of class 0 ends a run, so nothing changes places over it
+      FAIL Greek, with a tonos and in capitals
+      FAIL a word of 100 characters is cut into pieces
+      FAIL the 100 are counted after the marks are gone
+TEST: the last part of a Hangul syllable is one too high
+      build exit 0
+      FAIL a Hangul syllable falls into its three parts
+      60 passed, 1 failed
+TEST: a piece on two lines is taken
+      build exit 0
+      FAIL refused: a piece on two lines
+      FAIL refused: a piece on two lines, once with a blank after it
+      59 passed, 2 failed
+NOT CAUGHT: the search of a table moves up to the middle row, not past it (still a right search: the loop is bounded, and the row is looked at again)
+      build exit 0
+      61 passed, 0 failed
+TEST: the search of a table steps over a row on its way down
+      build exit 0
+      FAIL control and format characters leave no gap
+      FAIL every kind of white space ends a word
+      FAIL punctuation outside ASCII is a word too
+      FAIL marks that stay are put in the order of their class
+      FAIL a mark of class 0 ends a run, so nothing changes places over it
+      56 passed, 5 failed
+PROOF: the last check lets every list of numbers through
+      error: `checked` has goals that its tactic doesn't prove
+          goal returns-clause-inside, line 494 : ⟦specs.AllBelow n result⟧ where n = args.n, result = after-if-all_below.value
+      build exit 1
+PROOF: the last check compares with one more than the vocabulary has
+      error: list a lemma about the terms that it did not look into, or the instance that you need, `grind (h a)`; to give `grind` a list here, put the call
+      error: `all_below` has goals that its tactic doesn't prove
+          goal overflow_add-n, line 476 : (args.n + 1) < (2 ^ 64)
+      build exit 1
+TEST: a CJK character is no word of its own
+      build exit 0
+      FAIL CJK characters are words of their own
+      FAIL a CJK compatibility character too
+      FAIL the sixth CJK block starts where the reference has it
+      58 passed, 3 failed
+TEST: a word that is too long is still kept whole
+      build exit 0
+      FAIL a word of 32,000,000 characters is [UNK], in less than 1 MB more memory
+      60 passed, 1 failed
+TEST: a run of marks is kept whole
+      build exit 0
+      FAIL a run of 10,000,000 marks that stay is [UNK], in less than 1 MB more memory
+      60 passed, 1 failed
+TEST: a run of marks is cut one mark too early
+      build exit 0
+      FAIL a letter and 100 marks that stay are [UNK]
+      60 passed, 1 failed
+TEST: the text is read on when there are enough pieces
+      build exit 0
+      FAIL the text isn't read on once there are enough pieces
+      60 passed, 1 failed
+TEST: any number of lines may fall on one place of the hash table
+      build exit 0
+      FAIL refused: 300 lines on one place of the hash table
+      60 passed, 1 failed
+TEST: a blank at the end of a line stays
+      build exit 0
+      FAIL white space at the end of a line is dropped, at its start kept
+      FAIL each of the 24 kinds of white space at the end of a line is dropped, no other character
+      FAIL refused: a line of white space alone
+      FAIL refused: a piece on two lines, once with a blank after it
+      57 passed, 4 failed
